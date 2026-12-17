@@ -23,26 +23,26 @@ import kotlin.math.sin
  */
 object IosLookAlikeIconRenderer {
 
-    private enum class CoreIconKind {
-        BROWSER,
-        PHONE,
-        CONTACTS,
-        MESSAGES,
-        CAMERA,
-        PHOTOS,
-        SETTINGS,
-        CLOCK,
-        CALENDAR,
-        MAIL,
-        MAPS,
-        NOTES,
-        CALCULATOR,
-        MUSIC,
-        WEATHER,
-        FILES,
-        STORE,
-        WALLET,
-        VIDEO
+    enum class CoreIconKind(val displayName: String) {
+        BROWSER("Compass"),
+        PHONE("Phone"),
+        CONTACTS("Contacts"),
+        MESSAGES("Messages"),
+        CAMERA("Camera"),
+        PHOTOS("Photos"),
+        SETTINGS("Gears"),
+        CLOCK("Clock"),
+        CALENDAR("Calendar"),
+        MAIL("Mail"),
+        MAPS("Maps"),
+        NOTES("Notes"),
+        CALCULATOR("Calculator"),
+        MUSIC("Music"),
+        WEATHER("Weather"),
+        FILES("Files"),
+        STORE("Store"),
+        WALLET("Wallet"),
+        VIDEO("Video")
     }
 
     fun tryRenderThemedIcon(
@@ -53,6 +53,18 @@ object IosLookAlikeIconRenderer {
         clearMode: Boolean = false
     ): Bitmap? {
         val kind = matchKind(packageName.lowercase(), label.lowercase()) ?: return null
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        drawKind(canvas, kind, size.toFloat(), translucentAlpha, clearMode)
+        return bmp
+    }
+
+    fun renderPresetIcon(
+        kind: CoreIconKind,
+        size: Int,
+        translucentAlpha: Int = 255,
+        clearMode: Boolean = false
+    ): Bitmap {
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         drawKind(canvas, kind, size.toFloat(), translucentAlpha, clearMode)

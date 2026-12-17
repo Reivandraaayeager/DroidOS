@@ -13,6 +13,7 @@ import com.example.domain.model.IconPackMode
 import com.example.domain.model.LauncherSettings
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WallpaperMode
+import com.example.domain.model.WidgetStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -32,6 +33,9 @@ class SettingsDataStore(private val context: Context) {
         val WALLPAPER_MODE = stringPreferencesKey("wallpaper_mode")
         val CUSTOM_WALLPAPER_URI = stringPreferencesKey("custom_wallpaper_uri")
         val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val WIDGET_STYLE = stringPreferencesKey("widget_style")
+        val SHOW_CONTROL_CENTER_PILL = booleanPreferencesKey("show_control_center_pill")
+        val VAULT_PIN_HASH = stringPreferencesKey("vault_pin_hash")
     }
 
     val settingsFlow: Flow<LauncherSettings> = context.settingsDataStore.data.map { prefs ->
@@ -54,7 +58,12 @@ class SettingsDataStore(private val context: Context) {
                 WallpaperMode.entries.firstOrNull { it.name == name }
             } ?: WallpaperMode.SYSTEM,
             customWallpaperUri = prefs[Keys.CUSTOM_WALLPAPER_URI],
-            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+            widgetStyle = prefs[Keys.WIDGET_STYLE]?.let { name ->
+                WidgetStyle.entries.firstOrNull { it.name == name }
+            } ?: WidgetStyle.CLOCK_AND_SMART_STACK,
+            showControlCenterPill = prefs[Keys.SHOW_CONTROL_CENTER_PILL] ?: true,
+            vaultPinHash = prefs[Keys.VAULT_PIN_HASH]
         )
     }
 
@@ -101,5 +110,23 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun markOnboardingCompleted() {
         context.settingsDataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = true }
+    }
+
+    suspend fun updateWidgetStyle(style: WidgetStyle) {
+        context.settingsDataStore.edit { it[Keys.WIDGET_STYLE] = style.name }
+    }
+
+    suspend fun updateShowControlCenterPill(show: Boolean) {
+        context.settingsDataStore.edit { it[Keys.SHOW_CONTROL_CENTER_PILL] = show }
+    }
+
+    suspend fun updateVaultPinHash(pinHash: String?) {
+        context.settingsDataStore.edit {
+            if (pinHash == null) {
+                it.remove(Keys.VAULT_PIN_HASH)
+            } else {
+                it[Keys.VAULT_PIN_HASH] = pinHash
+            }
+        }
     }
 }

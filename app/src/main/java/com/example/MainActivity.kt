@@ -4,7 +4,8 @@ import android.app.WallpaperManager
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,28 +19,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.core.graphics.drawable.toBitmap
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.rememberAsyncImagePainter
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WallpaperMode
 import com.example.ui.components.LocalWallpaperBackdrop
+import com.example.ui.components.VaultPasscodeDialog
 import com.example.ui.components.WallpaperBackdropState
 import com.example.ui.screens.LauncherHomeScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.AeroHomeTheme
+import com.example.ui.util.BiometricVaultHelper
 import com.example.ui.viewmodel.LauncherViewModel
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val viewModel: LauncherViewModel by viewModels()
 
@@ -56,6 +61,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
             val homePageRequest by viewModel.homePageRequest.collectAsStateWithLifecycle()
+            var showFallbackVaultPinDialog by remember { mutableStateOf(false) }
 
             val isDark = when (uiState.settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -63,10 +69,36 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
 
-            // Apply Android 12+ window background blur radius when Spotlight or Folder modal is open
-            LaunchedEffect(uiState.isSpotlightOpen, uiState.openFolderId) {
+            fun requestOpenHiddenVault() {
+                BiometricVaultHelper.authenticate(
+                    activity = this@MainActivity,
+                    title = getString(R.string.hidden_apps_unlock_title),
+                    subtitle = getString(R.string.hidden_apps_unlock_subtitle),
+                    onSuccess = {
+                        viewModel.setSettingsOpen(false)
+                        viewModel.setHiddenVaultOpen(true)
+                    },
+                    onFallbackPinRequired = {
+                        showFallbackVaultPinDialog = true
+                    },
+                    onError = { msg ->
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+
+            // Apply Android 12+ window background blur radius when Spotlight, Folder, Control Center, or Vault is open
+            LaunchedEffect(
+                uiState.isSpotlightOpen,
+                uiState.isControlCenterOpen,
+                uiState.isHiddenVaultOpen,
+                uiState.openFolderId
+            ) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val shouldBlurWindow = uiState.isSpotlightOpen || uiState.openFolderId != null
+                    val shouldBlurWindow = uiState.isSpotlightOpen ||
+                        uiState.isControlCenterOpen ||
+                        uiState.isHiddenVaultOpen ||
+                        uiState.openFolderId != null
                     runCatching {
                         window.setBackgroundBlurRadius(if (shouldBlurWindow) 48 else 0)
                     }
@@ -82,13 +114,9 @@ class MainActivity : ComponentActivity() {
 
                 CompositionLocalProvider(LocalWallpaperBackdrop provides backdropState) {
                     Box(modifier = Modifier.fillMaxSize()) {
-                        // Wallpaper layer:
-                        // - SYSTEM mode leaves window transparent so live system wallpaper shows via windowShowWallpaper=true
-                        //   (and if WallpaperManager returned a snapshot bitmap we also supply it for RenderEffect blur!)
-                        // - AERO_ART / CUSTOM_PHOTO draws in-app wallpaper directly with RenderEffect blur support.
                         when (uiState.settings.wallpaperMode) {
                             WallpaperMode.SYSTEM -> {
-                                // Live system wallpaper shows through transparent window!
+                                // Live system wallpaper shows through transparent window
                             }
                             WallpaperMode.AERO_ART -> {
                                 backdropState.painter?.let { p ->
@@ -140,6 +168,9 @@ class MainActivity : ComponentActivity() {
                                 onUpdateUseIosIconPack = viewModel::updateUseIosIconPack,
                                 onUpdateThemeMode = viewModel::updateThemeMode,
                                 onUpdateWallpaperMode = viewModel::updateWallpaperMode,
+                                onUpdateWidgetStyle = viewModel::updateWidgetStyle,
+                                onUpdateShowControlCenterPill = viewModel::updateShowControlCenterPill,
+                                onOpenHiddenVault = { requestOpenHiddenVault() },
                                 onRequestDefaultLauncher = { launchDefaultHomePrompt() },
                                 onSwitchDefaultLauncher = { switchDefaultHomeSettings() },
                                 onExitToPhoneHome = { exitToSystemPhoneHome() },
@@ -154,6 +185,8 @@ class MainActivity : ComponentActivity() {
                             // Proper launcher BackHandler: close overlays/edit mode or return to Page 0, never exit home
                             BackHandler {
                                 when {
+                                    uiState.isHiddenVaultOpen -> viewModel.setHiddenVaultOpen(false)
+                                    uiState.isControlCenterOpen -> viewModel.setControlCenterOpen(false)
                                     uiState.isSpotlightOpen -> viewModel.setSpotlightOpen(false)
                                     uiState.openFolderId != null -> viewModel.openFolder(null)
                                     uiState.isEditMode -> viewModel.setEditMode(false)
@@ -164,6 +197,7 @@ class MainActivity : ComponentActivity() {
                             LauncherHomeScreen(
                                 uiState = uiState,
                                 appRepository = viewModel.appRepository,
+                                deviceControlRepository = viewModel.deviceControlRepository,
                                 homePageRequest = homePageRequest,
                                 onLaunchShortcut = { shortcut, bounds ->
                                     viewModel.launchShortcut(shortcut, bounds)
@@ -187,9 +221,42 @@ class MainActivity : ComponentActivity() {
                                 onDuplicateAppToHome = viewModel::duplicateShortcutToHome,
                                 onOpenSpotlight = { viewModel.setSpotlightOpen(true) },
                                 onCloseSpotlight = { viewModel.setSpotlightOpen(false) },
+                                onOpenControlCenter = { viewModel.setControlCenterOpen(true) },
+                                onCloseControlCenter = { viewModel.setControlCenterOpen(false) },
+                                onRequestHiddenVault = { requestOpenHiddenVault() },
+                                onCloseHiddenVault = { viewModel.setHiddenVaultOpen(false) },
+                                onHideApp = viewModel::hideApp,
+                                onUnhideApp = viewModel::unhideApp,
+                                onSaveAppCustomization = viewModel::saveAppCustomization,
+                                onOpenClockApp = {
+                                    runCatching { startActivity(viewModel.createClockIntent()) }
+                                },
+                                onOpenBatterySettings = {
+                                    runCatching { startActivity(viewModel.createBatterySettingsIntent()) }
+                                        .onFailure {
+                                            runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                                        }
+                                },
+                                onAdjustBrightness = { fraction ->
+                                    viewModel.deviceControlRepository.setScreenBrightness(window, fraction)
+                                },
                                 onOpenSettings = { viewModel.setSettingsOpen(true) }
                             )
                         }
+
+                        VaultPasscodeDialog(
+                            visible = showFallbackVaultPinDialog,
+                            existingPinHash = uiState.settings.vaultPinHash,
+                            onDismiss = { showFallbackVaultPinDialog = false },
+                            onAuthenticated = { newPinHash ->
+                                if (newPinHash != null) {
+                                    viewModel.updateVaultPinHash(newPinHash)
+                                }
+                                showFallbackVaultPinDialog = false
+                                viewModel.setSettingsOpen(false)
+                                viewModel.setHiddenVaultOpen(true)
+                            }
+                        )
                     }
                 }
             }
@@ -222,7 +289,7 @@ class MainActivity : ComponentActivity() {
             defaultLauncherResultLauncher.launch(viewModel.createSwitchDefaultLauncherIntent())
         }.onFailure {
             runCatching {
-                startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+                startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             }
         }
     }

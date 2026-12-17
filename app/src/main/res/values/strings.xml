@@ -17,4 +17,10 @@
     <string name="settings_title">Launcher Settings</string>
     <string name="done">Done</string>
     <string name="cancel">Cancel</string>
+    <string name="control_center_title">Control Center</string>
+    <string name="hidden_apps_title">Hidden</string>
+    <string name="hidden_apps_unlock_title">Unlock Hidden Apps</string>
+    <string name="hidden_apps_unlock_subtitle">Authenticate to view or launch hidden apps</string>
+    <string name="customize_app_title">Customize App</string>
+    <string name="widgets_section_title">Home Screen Widgets</string>
 </resources>

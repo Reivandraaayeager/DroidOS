@@ -14,9 +14,12 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.content.ContextCompat
 import com.example.domain.model.AppCategory
+import com.example.domain.model.CustomIconType
 import com.example.domain.model.IconPackMode
 import com.example.domain.model.InstalledApp
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +36,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 class AppRepository(private val context: Context) {
@@ -290,17 +297,110 @@ class AppRepository(private val context: Context) {
         sorted
     }
 
+    fun invalidateAppIcon(uniqueKey: String) {
+        iconCache.keys.filter { it.startsWith("$uniqueKey#") }.forEach { iconCache.remove(it) }
+    }
+
+    suspend fun saveCustomPhotoIcon(uniqueKey: String, uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(context.filesDir, "custom_icons").apply { mkdirs() }
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(uniqueKey.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+                .take(24)
+            val targetFile = File(dir, "icon_${digest}_${System.currentTimeMillis()}.png")
+
+            val decoded = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val src = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(src) { decoder, info, _ ->
+                    val w = info.size.width.coerceAtLeast(1)
+                    val h = info.size.height.coerceAtLeast(1)
+                    val maxDim = maxOf(w, h)
+                    if (maxDim > 256) {
+                        val scale = 256f / maxDim
+                        decoder.setTargetSize(
+                            (w * scale).toInt().coerceAtLeast(1),
+                            (h * scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                    decoder.isMutableRequired = true
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream)
+                }
+            } ?: return@withContext null
+
+            val squareSize = 256
+            val minSide = minOf(decoded.width, decoded.height).coerceAtLeast(1)
+            val cropX = (decoded.width - minSide) / 2
+            val cropY = (decoded.height - minSide) / 2
+            val cropped = Bitmap.createBitmap(decoded, cropX, cropY, minSide, minSide)
+            val finalBmp = Bitmap.createScaledBitmap(cropped, squareSize, squareSize, true)
+
+            FileOutputStream(targetFile).use { out ->
+                finalBmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+            }
+            if (cropped !== decoded && !cropped.isRecycled) cropped.recycle()
+            if (finalBmp !== cropped && !finalBmp.isRecycled) finalBmp.recycle()
+            if (!decoded.isRecycled) decoded.recycle()
+
+            invalidateAppIcon(uniqueKey)
+            targetFile.absolutePath
+        }.getOrNull()
+    }
+
+    fun deleteCustomPhotoFile(path: String?) {
+        if (path.isNullOrBlank()) return
+        runCatching {
+            val file = File(path)
+            if (file.exists() && file.parentFile?.name == "custom_icons") {
+                file.delete()
+            }
+        }
+    }
+
     suspend fun loadIconBitmap(
         uniqueKey: String,
         packageName: String,
         activityName: String,
         label: String,
         iconPackMode: IconPackMode,
-        useIosIconPack: Boolean
+        useIosIconPack: Boolean,
+        customIconType: CustomIconType? = null,
+        customIconValue: String? = null
     ): ImageBitmap? = withContext(Dispatchers.Default) {
-        val cacheKey = "$uniqueKey#${iconPackMode.name}#$useIosIconPack"
+        val cacheKey = "$uniqueKey#${iconPackMode.name}#$useIosIconPack#${customIconType?.name.orEmpty()}#${customIconValue.orEmpty()}"
         iconCache[cacheKey]?.let { return@withContext it }
 
+        // 1. User per-app custom icon override (Photo or Preset)
+        if (customIconType == CustomIconType.PHOTO && !customIconValue.isNullOrBlank()) {
+            val file = File(customIconValue)
+            if (file.exists()) {
+                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
+                if (bmp != null) {
+                    val img = bmp.asImageBitmap()
+                    iconCache[cacheKey] = img
+                    return@withContext img
+                }
+            }
+        } else if (customIconType == CustomIconType.PRESET && !customIconValue.isNullOrBlank()) {
+            val preset = IosLookAlikeIconRenderer.CoreIconKind.entries.firstOrNull { it.name == customIconValue }
+            if (preset != null) {
+                val rendered = IosLookAlikeIconRenderer.renderPresetIcon(
+                    kind = preset,
+                    size = 192,
+                    translucentAlpha = if (iconPackMode == IconPackMode.LIQUID_GLASS) 186 else 255,
+                    clearMode = iconPackMode == IconPackMode.LIQUID_CLEAR
+                )
+                val img = rendered.asImageBitmap()
+                iconCache[cacheKey] = img
+                return@withContext img
+            }
+        }
+
+        // 2. Built-in iOS-style core app pack
         if (useIosIconPack && iconPackMode != IconPackMode.ORIGINAL) {
             val themed = IosLookAlikeIconRenderer.tryRenderThemedIcon(
                 packageName = packageName,

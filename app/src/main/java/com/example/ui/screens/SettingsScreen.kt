@@ -57,11 +57,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.Lock
 import com.example.R
 import com.example.domain.model.GridPreset
 import com.example.domain.model.IconPackMode
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.WallpaperMode
+import com.example.domain.model.WidgetStyle
 import com.example.ui.components.SquircleShape
 import com.example.ui.viewmodel.LauncherUiState
 import kotlin.math.roundToInt
@@ -80,6 +82,9 @@ fun SettingsScreen(
     onUpdateUseIosIconPack: (Boolean) -> Unit,
     onUpdateThemeMode: (ThemeMode) -> Unit,
     onUpdateWallpaperMode: (WallpaperMode, String?) -> Unit,
+    onUpdateWidgetStyle: (WidgetStyle) -> Unit,
+    onUpdateShowControlCenterPill: (Boolean) -> Unit,
+    onOpenHiddenVault: () -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     onSwitchDefaultLauncher: () -> Unit,
     onExitToPhoneHome: () -> Unit,
@@ -356,6 +361,64 @@ fun SettingsScreen(
                     testTag = "settings_toggle_jiggle",
                     onCheckedChange = onUpdateJiggleEnabled
                 )
+            }
+
+            // Widgets & Control Center
+            SettingsSectionCard(title = "Widgets & Control Center") {
+                Text("Page 1 Widget Layout", style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState())
+                ) {
+                    WidgetStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = settings.widgetStyle == style,
+                            onClick = { onUpdateWidgetStyle(style) },
+                            label = { Text(style.displayName) },
+                            modifier = Modifier.testTag("settings_widget_${style.name}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider()
+                SettingsToggleRow(
+                    title = "Control Center Quick Button",
+                    subtitle = "Show top-right pill button (in addition to top-right swipe down)",
+                    checked = settings.showControlCenterPill,
+                    testTag = "settings_toggle_cc_pill",
+                    onCheckedChange = onUpdateShowControlCenterPill
+                )
+            }
+
+            // Privacy & Biometric Hidden Apps
+            SettingsSectionCard(title = "Privacy & Hidden Apps") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenHiddenVault)
+                        .padding(vertical = 8.dp)
+                        .testTag("settings_open_hidden_vault_row")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Hidden Apps Vault (${uiState.hiddenApps.size})",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "Unlock with Biometrics / PIN to launch or unhide apps",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
 
             // Appearance & Wallpaper

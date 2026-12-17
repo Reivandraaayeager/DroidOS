@@ -18,6 +18,11 @@ An open-source, iOS-inspired **Liquid Glass** Android Home Screen Launcher built
 - **Edit Mode, Drag-and-Drop & Smart Folders**: Long-press any icon to enter jiggle mode, remove items with `(-)`, reorder across pages or into the dock, or drop one icon onto another to create and rename folders.
 - **App Library & Spotlight Search**: Final page auto-groups all apps by category in cluster cards; swipe down on the home screen (or tap Search) for fuzzy-matched Spotlight Search.
 - **Live Notification Badges**: Optional `NotificationListenerService` displays unread count badges on app icons.
+- **Liquid Glass Control Center**: Swipe down from the top-right (or tap the top-right pill) for Wi-Fi/Data/Bluetooth/Airplane quick panels, Camera2 Flashlight, Focus/DND, Auto-Rotate, Media playback controls, and vertical brightness & volume sliders.
+- **Haptic Touch Quick Actions Menu**: Long-press any app or folder for an instant glass context menu (Customize Icon & Name, Hide & Lock App, Remove, Edit Home, App Info, Uninstall), or keep dragging to rearrange immediately.
+- **Smart Stack Widgets**: Page 1 pairs Clock & Date with a swipeable Smart Stack for real-time Battery status, Now Playing media controls, and Device storage glance.
+- **Biometric Hidden Apps Vault**: Lock & hide sensitive apps from Home, App Library, and Spotlight behind `BiometricPrompt` (with fallback Vault PIN if no device lock is enrolled).
+- **Per-App Custom Rename & Icon**: Rename any app or override its icon with any gallery photo (via Android Photo Picker) or built-in Liquid Glass preset icons.
 - **Easy Turn-Off / Switch Back**: Dedicated **"Turn Off & Switch Default Launcher"** button in Launcher Settings (`Settings -> Default Home Launcher`) so you can switch back to your phone's stock launcher in one tap.
 
 ---

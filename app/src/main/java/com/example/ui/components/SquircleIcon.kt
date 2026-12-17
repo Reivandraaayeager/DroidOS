@@ -112,13 +112,14 @@ fun rememberAppIconBitmap(
     activityName: String,
     label: String = "",
     iconPackMode: IconPackMode,
-    useIosIconPack: Boolean = true
+    useIosIconPack: Boolean = true,
+    customIconType: com.example.domain.model.CustomIconType? = null,
+    customIconValue: String? = null
 ): ImageBitmap? {
+    val keyTag = "${uniqueKey}|${iconPackMode.name}|$useIosIconPack|${customIconType?.name.orEmpty()}|${customIconValue.orEmpty()}"
     val bitmap by produceState<ImageBitmap?>(
         initialValue = null,
-        key1 = uniqueKey,
-        key2 = iconPackMode,
-        key3 = useIosIconPack
+        key1 = keyTag
     ) {
         value = appRepository.loadIconBitmap(
             uniqueKey = uniqueKey,
@@ -126,7 +127,9 @@ fun rememberAppIconBitmap(
             activityName = activityName,
             label = label,
             iconPackMode = iconPackMode,
-            useIosIconPack = useIosIconPack
+            useIosIconPack = useIosIconPack,
+            customIconType = customIconType,
+            customIconValue = customIconValue
         )
     }
     return bitmap

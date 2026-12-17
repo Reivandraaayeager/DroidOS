@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -38,9 +41,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,6 +66,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -70,16 +75,24 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.AppRepository
+import com.example.data.repository.DeviceControlRepository
 import com.example.data.repository.LayoutRepository
+import com.example.domain.model.AppCategory
+import com.example.domain.model.CustomIconType
 import com.example.domain.model.HomeItem
 import com.example.domain.model.HomePage
 import com.example.domain.model.InstalledApp
 import com.example.ui.components.AppLibraryScreen
-import com.example.ui.components.ClockDateWidget
+import com.example.ui.components.ControlCenterOverlay
+import com.example.ui.components.CustomizeAppSheet
 import com.example.ui.components.DockBar
 import com.example.ui.components.FolderExpandedModal
 import com.example.ui.components.FolderTile
 import com.example.ui.components.FrostedGlassSurface
+import com.example.ui.components.HiddenVaultModal
+import com.example.ui.components.HomeTopWidgetSection
+import com.example.ui.components.QuickActionTarget
+import com.example.ui.components.QuickActionsOverlay
 import com.example.ui.components.SpotlightSearchOverlay
 import com.example.ui.components.SquircleAppTile
 import com.example.ui.components.rememberAppIconBitmap
@@ -94,6 +107,7 @@ import kotlin.math.roundToInt
 fun LauncherHomeScreen(
     uiState: LauncherUiState,
     appRepository: AppRepository,
+    deviceControlRepository: DeviceControlRepository,
     homePageRequest: Int,
     onLaunchShortcut: (HomeItem.AppShortcut, android.graphics.Rect?) -> Unit,
     onLaunchApp: (InstalledApp, android.graphics.Rect?) -> Unit,
@@ -111,6 +125,16 @@ fun LauncherHomeScreen(
     onDuplicateAppToHome: (InstalledApp) -> Unit = onAddAppToHome,
     onOpenSpotlight: () -> Unit,
     onCloseSpotlight: () -> Unit,
+    onOpenControlCenter: () -> Unit,
+    onCloseControlCenter: () -> Unit,
+    onRequestHiddenVault: () -> Unit,
+    onCloseHiddenVault: () -> Unit,
+    onHideApp: (InstalledApp) -> Unit,
+    onUnhideApp: (InstalledApp) -> Unit,
+    onSaveAppCustomization: (String, String?, CustomIconType?, String?, String) -> Unit,
+    onOpenClockApp: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onAdjustBrightness: (Float) -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val homePages = uiState.pages
@@ -124,6 +148,7 @@ fun LauncherHomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val context = LocalContext.current
 
     // Respond to Home button / onNewIntent requests
     LaunchedEffect(homePageRequest) {
@@ -161,9 +186,17 @@ fun LauncherHomeScreen(
         }
     }
 
+    // Quick Actions (Haptic Touch) & Customize Sheet state
+    var quickActionTarget by remember { mutableStateOf<QuickActionTarget?>(null) }
+    var customizingApp by remember { mutableStateOf<InstalledApp?>(null) }
+
     // Drag-and-drop tracking state
     var draggingItem by remember { mutableStateOf<HomeItem?>(null) }
     var dragPointerRoot by remember { mutableStateOf(Offset.Zero) }
+    var pendingDragItem by remember { mutableStateOf<HomeItem?>(null) }
+    var pendingDragOrigin by remember { mutableStateOf(Offset.Zero) }
+    var pendingDragAccum by remember { mutableStateOf(Offset.Zero) }
+
     var rootBounds by remember { mutableStateOf(Rect.Zero) }
     var dockBounds by remember { mutableStateOf(Rect.Zero) }
     val itemBoundsMap = remember { mutableStateMapOf<String, Rect>() }
@@ -171,6 +204,7 @@ fun LauncherHomeScreen(
 
     val edgeZonePx = with(density) { 48.dp.toPx() }
     val folderSnapThresholdPx = with(density) { 28.dp.toPx() }
+    val dragStartThresholdPx = with(density) { 14.dp.toPx() }
 
     // Identify if dragged app hovers over another icon/folder to create/join folder
     val hoveredFolderTargetId: String? = remember(
@@ -228,7 +262,6 @@ fun LauncherHomeScreen(
         val dropPoint = dragPointerRoot
         val currentPage = pagerState.currentPage.coerceIn(0, homePages.lastIndex.coerceAtLeast(0))
 
-        // 1. Combine into folder if hovering closely over another page item
         val folderTarget = hoveredFolderTargetId
         if (folderTarget != null && dragged is HomeItem.AppShortcut) {
             onCombineIntoFolder(dragged.id, folderTarget)
@@ -236,7 +269,6 @@ fun LauncherHomeScreen(
             return
         }
 
-        // 2. Drop onto Dock if inside dockBounds and item is an AppShortcut
         if (!dockBounds.isEmpty && dockBounds.contains(dropPoint) && dragged is HomeItem.AppShortcut) {
             val dockSlots = 4
             val slotWidth = dockBounds.width / dockSlots
@@ -246,7 +278,6 @@ fun LauncherHomeScreen(
             return
         }
 
-        // 3. Drop onto nearest grid slot on currentPage
         val pageSlots = slotBoundsMap.filterKeys { it.first == currentPage }
         val nearestSlot = pageSlots.minByOrNull { (_, rect) ->
             hypot((dropPoint.x - rect.center.x).toDouble(), (dropPoint.y - rect.center.y).toDouble())
@@ -258,9 +289,22 @@ fun LauncherHomeScreen(
         draggingItem = null
     }
 
+    fun resolveShortcutAsApp(shortcut: HomeItem.AppShortcut): InstalledApp {
+        return uiState.rawInstalledAppsByKey[shortcut.uniqueKey]
+            ?: uiState.installedAppsByKey[shortcut.uniqueKey]
+            ?: InstalledApp(
+                packageName = shortcut.packageName,
+                activityName = shortcut.activityName,
+                label = shortcut.label,
+                category = AppCategory.OTHER,
+                userSerialNumber = shortcut.userSerialNumber
+            )
+    }
+
     val statusBarTopPx = WindowInsets.statusBars.getTop(density).toFloat()
     var verticalDragAccum by remember { mutableFloatStateOf(0f) }
     var ignoreSwipeDown by remember { mutableStateOf(false) }
+    var isTopRightSwipe by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -274,25 +318,40 @@ fun LauncherHomeScreen(
             .pointerInput(
                 uiState.isEditMode,
                 uiState.isSpotlightOpen,
+                uiState.isControlCenterOpen,
+                uiState.isHiddenVaultOpen,
                 uiState.openFolderId,
-                pagerState.currentPage
+                pagerState.currentPage,
+                rootBounds.width
             ) {
                 detectVerticalDragGestures(
                     onDragStart = { startOffset ->
                         verticalDragAccum = 0f
-                        // Preserve system status-bar pull-down gesture near top edge
-                        ignoreSwipeDown = startOffset.y < statusBarTopPx + with(density) { 42.dp.toPx() }
+                        // Preserve system status-bar pull-down near very top edge
+                        val veryTopEdge = startOffset.y < statusBarTopPx + with(density) { 26.dp.toPx() }
+                        ignoreSwipeDown = veryTopEdge
+                        isTopRightSwipe = rootBounds.width > 0f &&
+                            startOffset.x >= rootBounds.width * 0.58f &&
+                            startOffset.y <= statusBarTopPx + with(density) { 170.dp.toPx() }
                     },
                     onVerticalDrag = { _, dragAmount ->
+                        val modalOpen = uiState.isSpotlightOpen ||
+                            uiState.isControlCenterOpen ||
+                            uiState.isHiddenVaultOpen ||
+                            uiState.openFolderId != null ||
+                            quickActionTarget != null
                         if (!ignoreSwipeDown &&
                             !uiState.isEditMode &&
-                            !uiState.isSpotlightOpen &&
-                            uiState.openFolderId == null &&
+                            !modalOpen &&
                             pagerState.currentPage < appLibraryPageIndex
                         ) {
                             verticalDragAccum += dragAmount
-                            if (verticalDragAccum > with(density) { 48.dp.toPx() }) {
-                                onOpenSpotlight()
+                            if (verticalDragAccum > with(density) { 44.dp.toPx() }) {
+                                if (isTopRightSwipe) {
+                                    onOpenControlCenter()
+                                } else {
+                                    onOpenSpotlight()
+                                }
                                 verticalDragAccum = 0f
                             }
                         }
@@ -306,12 +365,8 @@ fun LauncherHomeScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top edit-mode bar (Done & Settings pills)
-            AnimatedVisibility(
-                visible = uiState.isEditMode && pagerState.currentPage < appLibraryPageIndex,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
+            // Top bar: either Edit Mode actions OR subtle Control Center quick pill in top-right
+            if (uiState.isEditMode && pagerState.currentPage < appLibraryPageIndex) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -362,6 +417,47 @@ fun LauncherHomeScreen(
                         )
                     }
                 }
+            } else if (uiState.settings.showControlCenterPill && pagerState.currentPage < appLibraryPageIndex) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable(onClick = onOpenControlCenter)
+                            .testTag("home_control_center_pill"),
+                        contentAlignment = Alignment.CenterEnd
+                    ) {
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(16.dp),
+                            tintAlpha = 0.24f
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = "Open Control Center",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "${uiState.deviceControl.battery.levelPercent}%",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // Main Pager: Home Pages + App Library
@@ -372,7 +468,7 @@ fun LauncherHomeScreen(
             ) {
                 HorizontalPager(
                     state = pagerState,
-                    userScrollEnabled = draggingItem == null,
+                    userScrollEnabled = draggingItem == null && quickActionTarget == null,
                     flingBehavior = PagerDefaults.flingBehavior(
                         state = pagerState,
                         snapPositionalThreshold = 0.32f
@@ -382,6 +478,8 @@ fun LauncherHomeScreen(
                     if (pageIdx == appLibraryPageIndex) {
                         AppLibraryScreen(
                             installedApps = uiState.installedApps,
+                            customizations = uiState.customizations,
+                            hiddenAppCount = uiState.hiddenApps.size,
                             badgeCounts = uiState.badgeCounts,
                             settings = uiState.settings,
                             appRepository = appRepository,
@@ -390,6 +488,11 @@ fun LauncherHomeScreen(
                             },
                             onAddToHome = onAddAppToHome,
                             onDuplicateToHome = onDuplicateAppToHome,
+                            onCustomizeApp = { app ->
+                                customizingApp = uiState.rawInstalledAppsByKey[app.uniqueKey] ?: app
+                            },
+                            onHideApp = onHideApp,
+                            onOpenHiddenVault = onRequestHiddenVault,
                             onOpenSettings = onOpenSettings
                         )
                     } else {
@@ -405,6 +508,11 @@ fun LauncherHomeScreen(
                             },
                             onOpenFolder = onOpenFolder,
                             onRemoveItem = onRemoveHomeItem,
+                            onClockClick = onOpenClockApp,
+                            onBatteryWidgetClick = onOpenBatterySettings,
+                            onMediaPlayPause = { deviceControlRepository.togglePlayPause() },
+                            onMediaNext = { deviceControlRepository.skipNext() },
+                            onMediaPrevious = { deviceControlRepository.skipPrevious() },
                             onTapEmptySpace = {
                                 if (uiState.isEditMode) onExitEditMode()
                             },
@@ -418,17 +526,49 @@ fun LauncherHomeScreen(
                             onSlotBoundsChanged = { slotIdx, rect ->
                                 slotBoundsMap[pageIdx to slotIdx] = rect
                             },
-                            onDragStart = { item, center ->
+                            onLongPressDragStart = { item, center ->
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                if (!uiState.isEditMode) onEnterEditMode()
-                                draggingItem = item
-                                dragPointerRoot = center
+                                if (uiState.isEditMode) {
+                                    draggingItem = item
+                                    dragPointerRoot = center
+                                } else {
+                                    pendingDragItem = item
+                                    pendingDragOrigin = center
+                                    pendingDragAccum = Offset.Zero
+                                    quickActionTarget = when (item) {
+                                        is HomeItem.AppShortcut -> QuickActionTarget.AppTarget(
+                                            app = resolveShortcutAsApp(item),
+                                            homeItemId = item.id
+                                        )
+                                        is HomeItem.AppFolder -> QuickActionTarget.FolderTarget(item)
+                                    }
+                                }
                             },
-                            onDragDelta = { delta ->
-                                dragPointerRoot += delta
+                            onLongPressDragDelta = { delta ->
+                                if (draggingItem != null) {
+                                    dragPointerRoot += delta
+                                } else if (pendingDragItem != null) {
+                                    pendingDragAccum += delta
+                                    val dist = hypot(pendingDragAccum.x.toDouble(), pendingDragAccum.y.toDouble())
+                                    if (dist > dragStartThresholdPx) {
+                                        quickActionTarget = null
+                                        if (!uiState.isEditMode) onEnterEditMode()
+                                        draggingItem = pendingDragItem
+                                        dragPointerRoot = pendingDragOrigin + pendingDragAccum
+                                        pendingDragItem = null
+                                    }
+                                }
                             },
-                            onDragEnd = { finishDrag() },
-                            onDragCancel = { draggingItem = null }
+                            onLongPressDragEnd = {
+                                if (draggingItem != null) {
+                                    finishDrag()
+                                }
+                                pendingDragItem = null
+                            },
+                            onLongPressDragCancel = {
+                                draggingItem = null
+                                pendingDragItem = null
+                            }
                         )
                     }
                 }
@@ -520,6 +660,7 @@ fun LauncherHomeScreen(
                     DockBar(
                         dockItems = uiState.dockItems,
                         installedAppsByKey = uiState.installedAppsByKey,
+                        customizations = uiState.customizations,
                         badgeCounts = uiState.badgeCounts,
                         settings = uiState.settings,
                         appRepository = appRepository,
@@ -545,6 +686,13 @@ fun LauncherHomeScreen(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             draggingItem = item
                             dragPointerRoot = rect.center
+                        },
+                        onQuickAction = { shortcut ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            quickActionTarget = QuickActionTarget.AppTarget(
+                                app = resolveShortcutAsApp(shortcut),
+                                homeItemId = shortcut.id
+                            )
                         }
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -561,6 +709,7 @@ fun LauncherHomeScreen(
         FolderExpandedModal(
             folder = activeFolder,
             installedAppsByKey = uiState.installedAppsByKey,
+            customizations = uiState.customizations,
             badgeCounts = uiState.badgeCounts,
             settings = uiState.settings,
             appRepository = appRepository,
@@ -578,6 +727,7 @@ fun LauncherHomeScreen(
         SpotlightSearchOverlay(
             visible = uiState.isSpotlightOpen,
             installedApps = uiState.installedApps,
+            customizations = uiState.customizations,
             badgeCounts = uiState.badgeCounts,
             settings = uiState.settings,
             appRepository = appRepository,
@@ -586,6 +736,98 @@ fun LauncherHomeScreen(
                 triggerZoomLaunch { onLaunchApp(app, null) }
             },
             onOpenSettings = onOpenSettings
+        )
+
+        // Liquid Glass Control Center Overlay
+        ControlCenterOverlay(
+            visible = uiState.isControlCenterOpen,
+            controlState = uiState.deviceControl,
+            onDismiss = onCloseControlCenter,
+            onWifiClick = {
+                runCatching { context.startActivity(deviceControlRepository.createWifiPanelIntent()) }
+            },
+            onCellularClick = {
+                runCatching { context.startActivity(deviceControlRepository.createInternetPanelIntent()) }
+            },
+            onBluetoothClick = {
+                runCatching { context.startActivity(deviceControlRepository.createBluetoothSettingsIntent()) }
+            },
+            onAirplaneClick = {
+                runCatching { context.startActivity(deviceControlRepository.createAirplaneSettingsIntent()) }
+            },
+            onToggleFlashlight = { deviceControlRepository.toggleFlashlight() },
+            onToggleDnd = {
+                deviceControlRepository.toggleDndOrOpenSettings()?.let { intent ->
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onToggleAutoRotate = {
+                deviceControlRepository.toggleAutoRotateOrOpenSettings()?.let { intent ->
+                    runCatching { context.startActivity(intent) }
+                }
+            },
+            onOpenTimer = {
+                runCatching { context.startActivity(deviceControlRepository.createTimerIntent()) }
+            },
+            onOpenSettings = onOpenSettings,
+            onBrightnessChange = onAdjustBrightness,
+            onVolumeChange = { vol -> deviceControlRepository.setMediaVolume(vol) },
+            onMediaPlayPause = { deviceControlRepository.togglePlayPause() },
+            onMediaNext = { deviceControlRepository.skipNext() },
+            onMediaPrevious = { deviceControlRepository.skipPrevious() }
+        )
+
+        // Biometric Hidden Apps Vault Modal
+        HiddenVaultModal(
+            visible = uiState.isHiddenVaultOpen,
+            hiddenApps = uiState.hiddenApps,
+            customizations = uiState.customizations,
+            settings = uiState.settings,
+            appRepository = appRepository,
+            onDismiss = onCloseHiddenVault,
+            onLaunchApp = { app ->
+                onCloseHiddenVault()
+                triggerZoomLaunch { onLaunchApp(app, null) }
+            },
+            onUnhideApp = onUnhideApp
+        )
+
+        // Haptic Touch Quick Actions Menu
+        QuickActionsOverlay(
+            target = quickActionTarget,
+            settings = uiState.settings,
+            customizations = uiState.customizations,
+            appRepository = appRepository,
+            onDismiss = { quickActionTarget = null },
+            onCustomizeApp = { app -> customizingApp = app },
+            onHideApp = onHideApp,
+            onRemoveFromHome = onRemoveHomeItem,
+            onEnterEditMode = onEnterEditMode,
+            onOpenAppInfo = { app ->
+                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", app.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            },
+            onUninstallApp = { app ->
+                val intent = Intent(Intent.ACTION_DELETE).apply {
+                    data = Uri.parse("package:${app.packageName}")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                runCatching { context.startActivity(intent) }
+            },
+            onOpenFolder = onOpenFolder
+        )
+
+        // Per-App Custom Icon & Name Bottom Sheet
+        CustomizeAppSheet(
+            app = customizingApp,
+            existingCustomization = customizingApp?.let { uiState.customizations[it.uniqueKey] },
+            settings = uiState.settings,
+            appRepository = appRepository,
+            onDismiss = { customizingApp = null },
+            onSave = onSaveAppCustomization
         )
 
         // Floating Drag Overlay Ghost
@@ -608,17 +850,21 @@ fun LauncherHomeScreen(
             ) {
                 when (dragged) {
                     is HomeItem.AppShortcut -> {
+                        val custom = uiState.customizations[dragged.uniqueKey]
+                        val displayLabel = custom?.customLabel?.takeIf { it.isNotBlank() } ?: dragged.label
                         val bmp = rememberAppIconBitmap(
                             appRepository = appRepository,
                             uniqueKey = dragged.uniqueKey,
                             packageName = dragged.packageName,
                             activityName = dragged.activityName,
-                            label = dragged.label,
+                            label = displayLabel,
                             iconPackMode = uiState.settings.iconPackMode,
-                            useIosIconPack = uiState.settings.useIosIconPack
+                            useIosIconPack = uiState.settings.useIosIconPack,
+                            customIconType = custom?.customIconType,
+                            customIconValue = custom?.customIconValue
                         )
                         SquircleAppTile(
-                            label = dragged.label,
+                            label = displayLabel,
                             iconBitmap = bmp,
                             iconSizeDp = uiState.settings.iconSizeDp.dp,
                             cornerRadiusDp = uiState.settings.iconCornerRadiusDp.dp,
@@ -635,6 +881,7 @@ fun LauncherHomeScreen(
                             cornerRadiusDp = uiState.settings.iconCornerRadiusDp.dp,
                             showLabel = false,
                             badgeCounts = emptyMap(),
+                            customizations = uiState.customizations,
                             settings = uiState.settings,
                             appRepository = appRepository,
                             isEditMode = false,
@@ -661,14 +908,19 @@ private fun HomeGridPage(
     onLaunchShortcut: (HomeItem.AppShortcut, android.graphics.Rect?) -> Unit,
     onOpenFolder: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
+    onClockClick: () -> Unit,
+    onBatteryWidgetClick: () -> Unit,
+    onMediaPlayPause: () -> Unit,
+    onMediaNext: () -> Unit,
+    onMediaPrevious: () -> Unit,
     onTapEmptySpace: () -> Unit,
     onLongPressEmptySpace: () -> Unit,
     onItemBoundsChanged: (String, Rect) -> Unit,
     onSlotBoundsChanged: (Int, Rect) -> Unit,
-    onDragStart: (HomeItem, Offset) -> Unit,
-    onDragDelta: (Offset) -> Unit,
-    onDragEnd: () -> Unit,
-    onDragCancel: () -> Unit
+    onLongPressDragStart: (HomeItem, Offset) -> Unit,
+    onLongPressDragDelta: (Offset) -> Unit,
+    onLongPressDragEnd: () -> Unit,
+    onLongPressDragCancel: () -> Unit
 ) {
     val preset = uiState.settings.gridPreset
     val columns = preset.columns
@@ -687,7 +939,7 @@ private fun HomeGridPage(
             .padding(horizontal = 16.dp)
     ) {
         val rowHeight = if (page.pageIndex == 0) {
-            (maxHeight - 150.dp) / appRows
+            (maxHeight - 152.dp) / appRows
         } else {
             maxHeight / appRows
         }.coerceAtLeast(78.dp)
@@ -697,11 +949,20 @@ private fun HomeGridPage(
             verticalArrangement = Arrangement.Top
         ) {
             if (page.pageIndex == 0) {
-                Spacer(modifier = Modifier.height(6.dp))
-                ClockDateWidget(
+                Spacer(modifier = Modifier.height(4.dp))
+                HomeTopWidgetSection(
+                    widgetStyle = uiState.settings.widgetStyle,
+                    battery = uiState.deviceControl.battery,
+                    media = uiState.deviceControl.media,
+                    availableStorageGb = uiState.deviceControl.availableStorageGb,
+                    onClockClick = onClockClick,
+                    onBatteryWidgetClick = onBatteryWidgetClick,
+                    onMediaPlayPause = onMediaPlayPause,
+                    onMediaNext = onMediaNext,
+                    onMediaPrevious = onMediaPrevious,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
             } else {
                 Spacer(modifier = Modifier.height(8.dp))
             }
@@ -739,14 +1000,14 @@ private fun HomeGridPage(
                                         Modifier.pointerInput(item.id, uiState.isEditMode) {
                                             detectDragGesturesAfterLongPress(
                                                 onDragStart = { _ ->
-                                                    onDragStart(item, cellCenter)
+                                                    onLongPressDragStart(item, cellCenter)
                                                 },
                                                 onDrag = { change, dragAmount ->
                                                     change.consume()
-                                                    onDragDelta(dragAmount)
+                                                    onLongPressDragDelta(dragAmount)
                                                 },
-                                                onDragEnd = onDragEnd,
-                                                onDragCancel = onDragCancel
+                                                onDragEnd = onLongPressDragEnd,
+                                                onDragCancel = onLongPressDragCancel
                                             )
                                         }
                                     } else {
@@ -758,14 +1019,18 @@ private fun HomeGridPage(
                             when (item) {
                                 is HomeItem.AppShortcut -> {
                                     val app = uiState.installedAppsByKey[item.uniqueKey]
+                                    val custom = uiState.customizations[item.uniqueKey]
+                                    val displayLabel = custom?.customLabel?.takeIf { it.isNotBlank() } ?: item.label
                                     val bmp = rememberAppIconBitmap(
                                         appRepository = appRepository,
                                         uniqueKey = item.uniqueKey,
                                         packageName = item.packageName,
                                         activityName = item.activityName,
-                                        label = item.label,
+                                        label = displayLabel,
                                         iconPackMode = uiState.settings.iconPackMode,
-                                        useIosIconPack = uiState.settings.useIosIconPack
+                                        useIosIconPack = uiState.settings.useIosIconPack,
+                                        customIconType = custom?.customIconType,
+                                        customIconValue = custom?.customIconValue
                                     )
                                     val badge = uiState.badgeCounts[item.packageName] ?: 0
                                     val isDropTarget = hoveredFolderTargetId == item.id
@@ -779,7 +1044,7 @@ private fun HomeGridPage(
                                         }
                                     ) {
                                         SquircleAppTile(
-                                            label = item.label,
+                                            label = displayLabel,
                                             iconBitmap = bmp,
                                             iconSizeDp = uiState.settings.iconSizeDp.dp,
                                             cornerRadiusDp = uiState.settings.iconCornerRadiusDp.dp,
@@ -811,6 +1076,7 @@ private fun HomeGridPage(
                                         cornerRadiusDp = uiState.settings.iconCornerRadiusDp.dp,
                                         showLabel = uiState.settings.showLabels,
                                         badgeCounts = uiState.badgeCounts,
+                                        customizations = uiState.customizations,
                                         settings = uiState.settings,
                                         appRepository = appRepository,
                                         isEditMode = uiState.isEditMode,

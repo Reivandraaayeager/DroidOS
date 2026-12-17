@@ -66,6 +66,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.AppRepository
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Palette
+import com.example.domain.model.AppCustomization
 import com.example.domain.model.AppCategory
 import com.example.domain.model.InstalledApp
 import com.example.domain.model.LauncherSettings
@@ -75,12 +79,17 @@ import com.example.domain.util.FuzzyMatcher
 @Composable
 fun AppLibraryScreen(
     installedApps: List<InstalledApp>,
+    customizations: Map<String, AppCustomization> = emptyMap(),
+    hiddenAppCount: Int = 0,
     badgeCounts: Map<String, Int>,
     settings: LauncherSettings,
     appRepository: AppRepository,
     onLaunchApp: (InstalledApp) -> Unit,
     onAddToHome: (InstalledApp) -> Unit,
     onDuplicateToHome: (InstalledApp) -> Unit = onAddToHome,
+    onCustomizeApp: (InstalledApp) -> Unit = {},
+    onHideApp: (InstalledApp) -> Unit = {},
+    onOpenHiddenVault: () -> Unit = {},
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -216,6 +225,7 @@ fun AppLibraryScreen(
                         items(filteredApps, key = { it.uniqueKey }) { app ->
                             AppLibraryListRow(
                                 app = app,
+                                customization = customizations[app.uniqueKey],
                                 badgeCount = badgeCounts[app.packageName] ?: 0,
                                 settings = settings,
                                 appRepository = appRepository,
@@ -237,6 +247,7 @@ fun AppLibraryScreen(
                         CategoryClusterCard(
                             category = category,
                             apps = apps,
+                            customizations = customizations,
                             badgeCounts = badgeCounts,
                             settings = settings,
                             appRepository = appRepository,
@@ -244,6 +255,67 @@ fun AppLibraryScreen(
                             onLongPressApp = { actionSheetApp = it },
                             onExpandCategory = { expandedCategory = category to apps }
                         )
+                    }
+
+                    // Biometric Hidden Apps Folder Card at bottom of App Library
+                    item(key = "__hidden_vault__", span = { GridItemSpan(2) }) {
+                        FrostedGlassSurface(
+                            shape = RoundedCornerShape(24.dp),
+                            tintAlpha = 0.28f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(onClick = onOpenHiddenVault)
+                                .testTag("app_library_hidden_vault_card")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 18.dp, vertical = 14.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(SquircleShape(12.dp))
+                                            .background(Color.White.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = "Hidden Apps",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text(
+                                            text = "Hidden",
+                                            color = Color.White,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (hiddenAppCount == 0) {
+                                                "Tap to open Biometric Vault"
+                                            } else {
+                                                "$hiddenAppCount locked apps • Tap to unlock"
+                                            },
+                                            color = Color.White.copy(alpha = 0.74f),
+                                            fontSize = 12.sp
+                                        )
+                                    }
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -301,6 +373,7 @@ fun AppLibraryScreen(
                                     .height(340.dp)
                             ) {
                                 items(apps, key = { it.uniqueKey }) { app ->
+                                    val custom = customizations[app.uniqueKey]
                                     val bmp = rememberAppIconBitmap(
                                         appRepository = appRepository,
                                         uniqueKey = app.uniqueKey,
@@ -308,7 +381,9 @@ fun AppLibraryScreen(
                                         activityName = app.activityName,
                                         label = app.label,
                                         iconPackMode = settings.iconPackMode,
-                                        useIosIconPack = settings.useIosIconPack
+                                        useIosIconPack = settings.useIosIconPack,
+                                        customIconType = custom?.customIconType,
+                                        customIconValue = custom?.customIconValue
                                     )
                                     SquircleAppTile(
                                         label = app.label,
@@ -348,6 +423,26 @@ fun AppLibraryScreen(
                         },
                         style = MaterialTheme.typography.titleLarge,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
+                    )
+                    ListItem(
+                        headlineContent = { Text("Customize Icon & Name") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Palette, contentDescription = null)
+                        },
+                        modifier = Modifier.clickable {
+                            actionSheetApp = null
+                            onCustomizeApp(targetApp)
+                        }
+                    )
+                    ListItem(
+                        headlineContent = { Text("Hide & Lock App") },
+                        leadingContent = {
+                            Icon(Icons.Rounded.Lock, contentDescription = null)
+                        },
+                        modifier = Modifier.clickable {
+                            actionSheetApp = null
+                            onHideApp(targetApp)
+                        }
                     )
                     ListItem(
                         headlineContent = { Text("Add to Home Screen") },
@@ -393,6 +488,7 @@ fun AppLibraryScreen(
 private fun CategoryClusterCard(
     category: AppCategory,
     apps: List<InstalledApp>,
+    customizations: Map<String, AppCustomization>,
     badgeCounts: Map<String, Int>,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -433,6 +529,7 @@ private fun CategoryClusterCard(
                             if (app != null) {
                                 ClusterAppIcon(
                                     app = app,
+                                    customization = customizations[app.uniqueKey],
                                     badgeCount = badgeCounts[app.packageName] ?: 0,
                                     settings = settings,
                                     appRepository = appRepository,
@@ -460,6 +557,7 @@ private fun CategoryClusterCard(
                         if (third != null) {
                             ClusterAppIcon(
                                 app = third,
+                                customization = customizations[third.uniqueKey],
                                 badgeCount = badgeCounts[third.packageName] ?: 0,
                                 settings = settings,
                                 appRepository = appRepository,
@@ -480,6 +578,7 @@ private fun CategoryClusterCard(
                             val fourth = apps[3]
                             ClusterAppIcon(
                                 app = fourth,
+                                customization = customizations[fourth.uniqueKey],
                                 badgeCount = badgeCounts[fourth.packageName] ?: 0,
                                 settings = settings,
                                 appRepository = appRepository,
@@ -508,6 +607,7 @@ private fun CategoryClusterCard(
                                                 val mini = miniApps.getOrNull(r * 2 + c)
                                                 Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                                                     if (mini != null) {
+                                                        val custom = customizations[mini.uniqueKey]
                                                         val bmp = rememberAppIconBitmap(
                                                             appRepository = appRepository,
                                                             uniqueKey = mini.uniqueKey,
@@ -515,7 +615,9 @@ private fun CategoryClusterCard(
                                                             activityName = mini.activityName,
                                                             label = mini.label,
                                                             iconPackMode = settings.iconPackMode,
-                                                            useIosIconPack = settings.useIosIconPack
+                                                            useIosIconPack = settings.useIosIconPack,
+                                                            customIconType = custom?.customIconType,
+                                                            customIconValue = custom?.customIconValue
                                                         )
                                                         if (bmp != null) {
                                                             Image(
@@ -555,6 +657,7 @@ private fun CategoryClusterCard(
 @Composable
 private fun ClusterAppIcon(
     app: InstalledApp,
+    customization: AppCustomization?,
     badgeCount: Int,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -568,7 +671,9 @@ private fun ClusterAppIcon(
         activityName = app.activityName,
         label = app.label,
         iconPackMode = settings.iconPackMode,
-        useIosIconPack = settings.useIosIconPack
+        useIosIconPack = settings.useIosIconPack,
+        customIconType = customization?.customIconType,
+        customIconValue = customization?.customIconValue
     )
     SquircleAppTile(
         label = app.label,
@@ -589,6 +694,7 @@ private fun ClusterAppIcon(
 @Composable
 private fun AppLibraryListRow(
     app: InstalledApp,
+    customization: AppCustomization?,
     badgeCount: Int,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -602,7 +708,9 @@ private fun AppLibraryListRow(
         activityName = app.activityName,
         label = app.label,
         iconPackMode = settings.iconPackMode,
-        useIosIconPack = settings.useIosIconPack
+        useIosIconPack = settings.useIosIconPack,
+        customIconType = customization?.customIconType,
+        customIconValue = customization?.customIconValue
     )
 
     FrostedGlassSurface(

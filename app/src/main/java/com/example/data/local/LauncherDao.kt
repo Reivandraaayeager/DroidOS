@@ -62,4 +62,22 @@ interface LauncherDao {
         if (homeItems.isNotEmpty()) insertHomeItems(homeItems)
         if (folderChildren.isNotEmpty()) insertFolderChildren(folderChildren)
     }
+
+    @Query("SELECT * FROM app_overrides")
+    fun observeAppOverrides(): Flow<List<AppOverrideEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAppOverride(override: AppOverrideEntity)
+
+    @Query("DELETE FROM app_overrides WHERE uniqueKey = :uniqueKey")
+    suspend fun deleteAppOverride(uniqueKey: String)
+
+    @Query("SELECT * FROM hidden_apps ORDER BY hiddenAtMillis DESC")
+    fun observeHiddenApps(): Flow<List<HiddenAppEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertHiddenApp(entity: HiddenAppEntity)
+
+    @Query("DELETE FROM hidden_apps WHERE uniqueKey = :uniqueKey")
+    suspend fun deleteHiddenApp(uniqueKey: String)
 }

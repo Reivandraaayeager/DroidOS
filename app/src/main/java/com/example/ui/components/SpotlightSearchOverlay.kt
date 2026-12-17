@@ -61,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.AppRepository
+import com.example.domain.model.AppCustomization
 import com.example.domain.model.InstalledApp
 import com.example.domain.model.LauncherSettings
 import com.example.domain.util.FuzzyMatcher
@@ -69,6 +70,7 @@ import com.example.domain.util.FuzzyMatcher
 fun SpotlightSearchOverlay(
     visible: Boolean,
     installedApps: List<InstalledApp>,
+    customizations: Map<String, AppCustomization> = emptyMap(),
     badgeCounts: Map<String, Int>,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -248,6 +250,7 @@ fun SpotlightSearchOverlay(
                                     horizontalArrangement = Arrangement.SpaceEvenly
                                 ) {
                                     rowApps.forEach { app ->
+                                        val custom = customizations[app.uniqueKey]
                                         val bmp = rememberAppIconBitmap(
                                             appRepository = appRepository,
                                             uniqueKey = app.uniqueKey,
@@ -255,7 +258,9 @@ fun SpotlightSearchOverlay(
                                             activityName = app.activityName,
                                             label = app.label,
                                             iconPackMode = settings.iconPackMode,
-                                            useIosIconPack = settings.useIosIconPack
+                                            useIosIconPack = settings.useIosIconPack,
+                                            customIconType = custom?.customIconType,
+                                            customIconValue = custom?.customIconValue
                                         )
                                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                                             SquircleAppTile(
@@ -362,6 +367,7 @@ fun SpotlightSearchOverlay(
                             }
                         } else {
                             items(results, key = { it.uniqueKey }) { app ->
+                                val custom = customizations[app.uniqueKey]
                                 val bmp = rememberAppIconBitmap(
                                     appRepository = appRepository,
                                     uniqueKey = app.uniqueKey,
@@ -369,7 +375,9 @@ fun SpotlightSearchOverlay(
                                     activityName = app.activityName,
                                     label = app.label,
                                     iconPackMode = settings.iconPackMode,
-                                    useIosIconPack = settings.useIosIconPack
+                                    useIosIconPack = settings.useIosIconPack,
+                                    customIconType = custom?.customIconType,
+                                    customIconValue = custom?.customIconValue
                                 )
                                 FrostedGlassSurface(
                                     shape = RoundedCornerShape(18.dp),

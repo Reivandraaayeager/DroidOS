@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.repository.AppRepository
+import com.example.domain.model.AppCustomization
 import com.example.domain.model.FolderAppItem
 import com.example.domain.model.HomeItem
 import com.example.domain.model.InstalledApp
@@ -81,6 +82,7 @@ fun FolderTile(
     cornerRadiusDp: Dp,
     showLabel: Boolean,
     badgeCounts: Map<String, Int>,
+    customizations: Map<String, AppCustomization> = emptyMap(),
     settings: LauncherSettings,
     appRepository: AppRepository,
     isEditMode: Boolean,
@@ -147,14 +149,17 @@ fun FolderTile(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (child != null) {
+                                        val custom = customizations[child.uniqueKey]
                                         val bmp = rememberAppIconBitmap(
                                             appRepository = appRepository,
                                             uniqueKey = child.uniqueKey,
                                             packageName = child.packageName,
                                             activityName = child.activityName,
-                                            label = child.label,
+                                            label = custom?.customLabel ?: child.label,
                                             iconPackMode = settings.iconPackMode,
-                                            useIosIconPack = settings.useIosIconPack
+                                            useIosIconPack = settings.useIosIconPack,
+                                            customIconType = custom?.customIconType,
+                                            customIconValue = custom?.customIconValue
                                         )
                                         val isLiquid = settings.iconPackMode == com.example.domain.model.IconPackMode.LIQUID_GLASS ||
                                             settings.iconPackMode == com.example.domain.model.IconPackMode.LIQUID_CLEAR
@@ -269,6 +274,7 @@ private fun Modifier.graphicsLayerScale(alpha: Float, scale: Float): Modifier =
 fun FolderExpandedModal(
     folder: HomeItem.AppFolder?,
     installedAppsByKey: Map<String, InstalledApp>,
+    customizations: Map<String, AppCustomization> = emptyMap(),
     badgeCounts: Map<String, Int>,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -395,19 +401,23 @@ fun FolderExpandedModal(
                         ) {
                             items(folder.children, key = { it.id }) { child ->
                                 val app = installedAppsByKey[child.uniqueKey]
+                                val custom = customizations[child.uniqueKey]
+                                val displayLabel = custom?.customLabel?.takeIf { it.isNotBlank() } ?: child.label
                                 val bmp = rememberAppIconBitmap(
                                     appRepository = appRepository,
                                     uniqueKey = child.uniqueKey,
                                     packageName = child.packageName,
                                     activityName = child.activityName,
-                                    label = child.label,
+                                    label = displayLabel,
                                     iconPackMode = settings.iconPackMode,
-                                    useIosIconPack = settings.useIosIconPack
+                                    useIosIconPack = settings.useIosIconPack,
+                                    customIconType = custom?.customIconType,
+                                    customIconValue = custom?.customIconValue
                                 )
                                 val badge = badgeCounts[child.packageName] ?: 0
                                 Box(contentAlignment = Alignment.Center) {
                                     SquircleAppTile(
-                                        label = child.label,
+                                        label = displayLabel,
                                         iconBitmap = bmp,
                                         iconSizeDp = settings.iconSizeDp.dp,
                                         cornerRadiusDp = settings.iconCornerRadiusDp.dp,

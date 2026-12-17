@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.example.data.repository.AppRepository
+import com.example.domain.model.AppCustomization
 import com.example.domain.model.HomeItem
 import com.example.domain.model.InstalledApp
 import com.example.domain.model.LauncherSettings
@@ -23,6 +24,7 @@ import com.example.domain.model.LauncherSettings
 fun DockBar(
     dockItems: List<HomeItem.AppShortcut>,
     installedAppsByKey: Map<String, InstalledApp>,
+    customizations: Map<String, AppCustomization> = emptyMap(),
     badgeCounts: Map<String, Int>,
     settings: LauncherSettings,
     appRepository: AppRepository,
@@ -34,6 +36,7 @@ fun DockBar(
     onItemBoundsChanged: (String, Rect) -> Unit,
     onDockBoundsChanged: (Rect) -> Unit,
     onStartDrag: (HomeItem, Rect) -> Unit,
+    onQuickAction: ((HomeItem.AppShortcut) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val itemBounds = androidx.compose.runtime.remember { mutableMapOf<String, Rect>() }
@@ -61,14 +64,18 @@ fun DockBar(
             } else {
                 dockItems.forEach { shortcut ->
                     val app = installedAppsByKey[shortcut.uniqueKey]
+                    val custom = customizations[shortcut.uniqueKey]
+                    val displayLabel = custom?.customLabel?.takeIf { it.isNotBlank() } ?: shortcut.label
                     val bitmap = rememberAppIconBitmap(
                         appRepository = appRepository,
                         uniqueKey = shortcut.uniqueKey,
                         packageName = shortcut.packageName,
                         activityName = shortcut.activityName,
-                        label = shortcut.label,
+                        label = displayLabel,
                         iconPackMode = settings.iconPackMode,
-                        useIosIconPack = settings.useIosIconPack
+                        useIosIconPack = settings.useIosIconPack,
+                        customIconType = custom?.customIconType,
+                        customIconValue = custom?.customIconValue
                     )
                     val badge = badgeCounts[shortcut.packageName] ?: 0
                     val isBeingDragged = draggingItemId == shortcut.id
@@ -84,7 +91,7 @@ fun DockBar(
                         contentAlignment = Alignment.Center
                     ) {
                         SquircleAppTile(
-                            label = shortcut.label,
+                            label = displayLabel,
                             iconBitmap = bitmap,
                             iconSizeDp = settings.iconSizeDp.dp,
                             cornerRadiusDp = settings.iconCornerRadiusDp.dp,
@@ -104,11 +111,15 @@ fun DockBar(
                                 }
                             },
                             onLongClick = {
-                                val b = itemBounds[shortcut.id] ?: Rect.Zero
-                                if (!isEditMode) {
-                                    onEnterEditMode()
+                                if (!isEditMode && onQuickAction != null) {
+                                    onQuickAction(shortcut)
+                                } else {
+                                    val b = itemBounds[shortcut.id] ?: Rect.Zero
+                                    if (!isEditMode) {
+                                        onEnterEditMode()
+                                    }
+                                    onStartDrag(shortcut, b)
                                 }
-                                onStartDrag(shortcut, b)
                             },
                             onRemoveClick = { onRemoveFromDock(shortcut.id) }
                         )

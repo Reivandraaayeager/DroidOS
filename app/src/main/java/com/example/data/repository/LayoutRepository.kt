@@ -1,11 +1,15 @@
 package com.example.data.repository
 
+import com.example.data.local.AppOverrideEntity
 import com.example.data.local.ContainerType
 import com.example.data.local.FolderChildEntity
+import com.example.data.local.HiddenAppEntity
 import com.example.data.local.ItemType
 import com.example.data.local.LauncherDao
 import com.example.data.local.HomeItemEntity
 import com.example.domain.model.AppCategory
+import com.example.domain.model.AppCustomization
+import com.example.domain.model.CustomIconType
 import com.example.domain.model.FolderAppItem
 import com.example.domain.model.GridPreset
 import com.example.domain.model.HomeItem
@@ -13,6 +17,8 @@ import com.example.domain.model.HomePage
 import com.example.domain.model.InstalledApp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.util.UUID
 
 data class PersistedLayout(
@@ -75,6 +81,137 @@ class LayoutRepository(private val dao: LauncherDao) {
         }
     }
 
+    fun observeAppCustomizations(): Flow<Map<String, AppCustomization>> {
+        return dao.observeAppOverrides().map { list ->
+            list.associate { entity ->
+                val iconType = entity.customIconType?.let { typeStr ->
+                    CustomIconType.entries.firstOrNull { it.name == typeStr }
+                }
+                entity.uniqueKey to AppCustomization(
+                    uniqueKey = entity.uniqueKey,
+                    customLabel = entity.customLabel,
+                    customIconType = iconType,
+                    customIconValue = entity.customIconValue
+                )
+            }
+        }
+    }
+
+    fun observeHiddenAppKeys(): Flow<Set<String>> {
+        return dao.observeHiddenApps().map { list -> list.map { it.uniqueKey }.toSet() }
+    }
+
+    suspend fun saveAppCustomization(
+        uniqueKey: String,
+        customLabel: String?,
+        customIconType: CustomIconType?,
+        customIconValue: String?,
+        defaultSystemLabel: String
+    ) {
+        val trimmedLabel = customLabel?.trim()?.takeIf { it.isNotEmpty() && it != defaultSystemLabel }
+        if (trimmedLabel == null && customIconType == null) {
+            dao.deleteAppOverride(uniqueKey)
+        } else {
+            dao.upsertAppOverride(
+                AppOverrideEntity(
+                    uniqueKey = uniqueKey,
+                    customLabel = trimmedLabel,
+                    customIconType = customIconType?.name,
+                    customIconValue = customIconValue
+                )
+            )
+        }
+
+        val targetLabel = trimmedLabel ?: defaultSystemLabel
+        val parts = uniqueKey.split("/", "@")
+        if (parts.size == 3) {
+            val pkg = parts[0]
+            val act = parts[1]
+            val serial = parts[2].toLongOrNull() ?: 0L
+
+            val allHome = dao.getAllHomeItemsOnce().map { item ->
+                if (item.itemType == ItemType.APP &&
+                    item.packageName == pkg &&
+                    item.activityName == act &&
+                    item.userSerialNumber == serial
+                ) {
+                    item.copy(label = targetLabel)
+                } else {
+                    item
+                }
+            }
+            val allChildren = dao.getAllFolderChildrenOnce().map { child ->
+                if (child.packageName == pkg &&
+                    child.activityName == act &&
+                    child.userSerialNumber == serial
+                ) {
+                    child.copy(label = targetLabel)
+                } else {
+                    child
+                }
+            }
+            dao.replaceEntireLayout(allHome, allChildren)
+        }
+    }
+
+    suspend fun hideApp(uniqueKey: String) {
+        dao.insertHiddenApp(HiddenAppEntity(uniqueKey = uniqueKey))
+        val allHome = dao.getAllHomeItemsOnce()
+        val allChildren = dao.getAllFolderChildrenOnce()
+
+        val remainingChildren = allChildren.filter {
+            "${it.packageName}/${it.activityName}@${it.userSerialNumber}" != uniqueKey
+        }
+        val remainingHome = allHome.filterNot {
+            it.itemType == ItemType.APP &&
+                "${it.packageName}/${it.activityName}@${it.userSerialNumber}" == uniqueKey
+        }.toMutableList()
+
+        // Collapse folders with 0 or 1 remaining apps
+        val groupedKids = remainingChildren.groupBy { it.folderId }.toMutableMap()
+        val cleanedHome = mutableListOf<HomeItemEntity>()
+        for (item in remainingHome) {
+            if (item.itemType == ItemType.FOLDER) {
+                val kids = groupedKids[item.id].orEmpty().sortedBy { it.positionIndex }
+                when {
+                    kids.isEmpty() -> Unit
+                    kids.size == 1 -> {
+                        val sole = kids.first()
+                        cleanedHome.add(
+                            item.copy(
+                                itemType = ItemType.APP,
+                                packageName = sole.packageName,
+                                activityName = sole.activityName,
+                                userSerialNumber = sole.userSerialNumber,
+                                label = sole.label
+                            )
+                        )
+                        groupedKids.remove(item.id)
+                    }
+                    else -> cleanedHome.add(item)
+                }
+            } else {
+                cleanedHome.add(item)
+            }
+        }
+
+        // Reindex affected pages and dock cleanly
+        var finalHome = reindexContainer(cleanedHome, ContainerType.DOCK, 0)
+        val distinctPages = finalHome
+            .filter { it.containerType == ContainerType.PAGE }
+            .map { it.pageIndex }
+            .distinct()
+        for (p in distinctPages) {
+            finalHome = reindexContainer(finalHome, ContainerType.PAGE, p)
+        }
+
+        dao.replaceEntireLayout(finalHome, groupedKids.values.flatten())
+    }
+
+    suspend fun unhideApp(uniqueKey: String) {
+        dao.deleteHiddenApp(uniqueKey)
+    }
+
     suspend fun syncWithInstalledApps(
         installedApps: List<InstalledApp>,
         gridPreset: GridPreset,
@@ -82,11 +219,15 @@ class LayoutRepository(private val dao: LauncherDao) {
     ) {
         if (installedApps.isEmpty()) return
 
+        val hiddenKeys = dao.observeHiddenApps().first().map { it.uniqueKey }.toSet()
+        val overrides = dao.observeAppOverrides().first().associateBy { it.uniqueKey }
+        val visibleInstalled = installedApps.filter { it.uniqueKey !in hiddenKeys }
+
         val existingHome = dao.getAllHomeItemsOnce()
         val existingChildren = dao.getAllFolderChildrenOnce()
 
         if (existingHome.isEmpty() && existingChildren.isEmpty()) {
-            seedInitialLayout(installedApps, gridPreset)
+            seedInitialLayout(visibleInstalled, gridPreset)
             return
         }
 
@@ -96,15 +237,19 @@ class LayoutRepository(private val dao: LauncherDao) {
         val keptChildren = mutableListOf<FolderChildEntity>()
         for (child in existingChildren) {
             val key = "${child.packageName}/${child.activityName}@${child.userSerialNumber}"
+            if (key in hiddenKeys) {
+                changed = true
+                continue
+            }
             val match = installedByKey[key]
             val profileOffline = activeProfileSerials.isNotEmpty() && child.userSerialNumber !in activeProfileSerials
             if (match != null) {
+                val desiredLabel = overrides[key]?.customLabel?.takeIf { it.isNotBlank() } ?: match.label
                 keptChildren.add(
-                    if (child.label != match.label) child.copy(label = match.label) else child
+                    if (child.label != desiredLabel) child.copy(label = desiredLabel) else child
                 )
-                if (child.label != match.label) changed = true
+                if (child.label != desiredLabel) changed = true
             } else if (profileOffline) {
-                // Keep cloned/work profile app while its profile is locked/paused
                 keptChildren.add(child)
             } else {
                 changed = true
@@ -117,15 +262,19 @@ class LayoutRepository(private val dao: LauncherDao) {
         for (item in existingHome) {
             if (item.itemType == ItemType.APP) {
                 val key = "${item.packageName}/${item.activityName}@${item.userSerialNumber}"
+                if (key in hiddenKeys) {
+                    changed = true
+                    continue
+                }
                 val match = installedByKey[key]
                 val profileOffline = activeProfileSerials.isNotEmpty() && item.userSerialNumber !in activeProfileSerials
                 if (match != null) {
+                    val desiredLabel = overrides[key]?.customLabel?.takeIf { it.isNotBlank() } ?: match.label
                     updatedHome.add(
-                        if (item.label != match.label) item.copy(label = match.label) else item
+                        if (item.label != desiredLabel) item.copy(label = desiredLabel) else item
                     )
-                    if (item.label != match.label) changed = true
+                    if (item.label != desiredLabel) changed = true
                 } else if (profileOffline) {
-                    // Keep cloned/work profile app while its profile is locked/paused
                     updatedHome.add(item)
                 } else {
                     changed = true

@@ -34,6 +34,20 @@ data class FolderChildEntity(
     val positionIndex: Int
 )
 
+@Entity(tableName = "app_overrides")
+data class AppOverrideEntity(
+    @PrimaryKey val uniqueKey: String,
+    val customLabel: String? = null,
+    val customIconType: String? = null, // "PHOTO" or "PRESET"
+    val customIconValue: String? = null
+)
+
+@Entity(tableName = "hidden_apps")
+data class HiddenAppEntity(
+    @PrimaryKey val uniqueKey: String,
+    val hiddenAtMillis: Long = System.currentTimeMillis()
+)
+
 object ContainerType {
     const val PAGE = "PAGE"
     const val DOCK = "DOCK"

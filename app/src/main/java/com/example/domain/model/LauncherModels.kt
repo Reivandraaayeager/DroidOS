@@ -102,6 +102,23 @@ enum class GridPreset(val columns: Int, val rows: Int, val displayName: String) 
     DENSE_5X6(5, 6, "5 × 6")
 }
 
+enum class WidgetStyle(val displayName: String) {
+    CLOCK_AND_SMART_STACK("Clock + Smart Stack"),
+    CLOCK_ONLY("Classic Clock")
+}
+
+enum class CustomIconType {
+    PHOTO,
+    PRESET
+}
+
+data class AppCustomization(
+    val uniqueKey: String,
+    val customLabel: String? = null,
+    val customIconType: CustomIconType? = null,
+    val customIconValue: String? = null
+)
+
 data class LauncherSettings(
     val iconCornerRadiusDp: Float = 16f,
     val iconSizeDp: Float = 58f,
@@ -113,5 +130,8 @@ data class LauncherSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val wallpaperMode: WallpaperMode = WallpaperMode.SYSTEM,
     val customWallpaperUri: String? = null,
-    val hasCompletedOnboarding: Boolean = false
+    val hasCompletedOnboarding: Boolean = false,
+    val widgetStyle: WidgetStyle = WidgetStyle.CLOCK_AND_SMART_STACK,
+    val showControlCenterPill: Boolean = true,
+    val vaultPinHash: String? = null
 )
