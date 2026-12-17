@@ -1,0 +1,6 @@
+{
+  "name": "Aero Home",
+  "description": "An iOS-inspired Android home screen launcher with squircle icons, translucent dock, folders, App Library, and Spotlight search.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Aero Home</string>
+    <string name="notification_listener_label">Aero Home Notification Badges</string>
+    <string name="onboarding_title">Welcome to Aero Home</string>
+    <string name="onboarding_subtitle">A fluid, glass-crafted home screen designed around squircle icons, smart folders, and instant search.</string>
+    <string name="onboarding_default_launcher_title">Set as Default Home App</string>
+    <string name="onboarding_default_launcher_desc">Make Aero Home appear whenever you press the Home button or swipe up from the bottom.</string>
+    <string name="onboarding_default_launcher_btn">Set Default Launcher</string>
+    <string name="onboarding_default_launcher_done">Default Launcher Active</string>
+    <string name="onboarding_notifications_title">Notification Badges</string>
+    <string name="onboarding_notifications_desc">Optional: Allow notification access to display unread badge counts on app icons.</string>
+    <string name="onboarding_notifications_btn">Enable Badges</string>
+    <string name="onboarding_notifications_done">Notification Badges Enabled</string>
+    <string name="onboarding_continue">Continue to Home Screen</string>
+    <string name="search_placeholder">Search</string>
+    <string name="app_library_title">App Library</string>
+    <string name="settings_title">Launcher Settings</string>
+    <string name="done">Done</string>
+    <string name="cancel">Cancel</string>
+</resources>
